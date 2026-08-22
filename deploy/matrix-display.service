@@ -1,0 +1,18 @@
+[Unit]
+Description=LED Matrix Display
+After=network.target matrix-dashboard.service
+Wants=matrix-dashboard.service
+
+[Service]
+ExecStart=/usr/bin/python3 /home/pi/led_matrix_dashboard/matrix_display.py
+WorkingDirectory=/home/pi/led_matrix_dashboard
+Restart=always
+RestartSec=5
+User=root
+Group=root
+Environment=PYTHONUNBUFFERED=1
+TimeoutStartSec=30
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

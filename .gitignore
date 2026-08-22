@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+venv/
+myenv/
+
+# Google Calendar OAuth - never commit these
+client_secret*.json
+token.json
+
+# Runtime state, not source
+matrix_config.json
+saved_messages.json
+schedule.json
+updates/
+*.log
+*_log.txt*
+.flask_secret

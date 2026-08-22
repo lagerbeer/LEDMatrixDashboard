@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LED Matrix Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/style.css?v=3">
+</head>
+<body>
+
+<div class="top-bar">
+    <div class="brand"><i class="bi bi-grid-3x3-gap-fill"></i> LED Matrix Control</div>
+    <div class="spacer"></div>
+    <span id="clock" class="mono"></span>
+    <span class="live-badge"><span class="dot" id="status-dot"></span><span id="status-label">Connecting</span></span>
+    <form method="post" action="/logout" style="margin:0"><button type="submit" class="logout-btn" title="Sign out"><i class="bi bi-box-arrow-right"></i></button></form>
+</div>
+
+<div class="content">
+
+    <!-- Live Preview -->
+    <div class="card preview-card">
+        <div class="card-head">
+            <h2><i class="bi bi-tv-fill"></i> Live Display</h2>
+            <span class="badge" id="override-badge">Normal</span>
+        </div>
+        <div class="matrix-frame">
+            <div class="matrix-screen" id="matrix-screen">
+                <div class="matrix-row date-row" id="row-date">—</div>
+                <div class="matrix-row" id="row-events"><span class="marquee">Loading…</span></div>
+                <div class="matrix-row" id="row-news"><span class="marquee">Loading…</span></div>
+                <div class="matrix-row" id="row-sports"><span class="marquee">Loading…</span></div>
+            </div>
+        </div>
+        <div class="preview-info">
+            <span id="override-remaining-wrap" style="display:none">Override ends in <strong id="override-remaining">0s</strong></span>
+            <span id="ticker-updated"></span>
+        </div>
+    </div>
+
+    <!-- Section navigation -->
+    <div class="section-tabs">
+        <button class="section-tab-btn active" data-section="controls"><i class="bi bi-sliders"></i> Controls</button>
+        <button class="section-tab-btn" data-section="content"><i class="bi bi-rss-fill"></i> News &amp; Messages</button>
+        <button class="section-tab-btn" data-section="appearance"><i class="bi bi-palette-fill"></i> Appearance</button>
+        <button class="section-tab-btn" data-section="system"><i class="bi bi-cpu-fill"></i> System</button>
+    </div>
+
+    <!-- Controls: display settings, override message, calendar -->
+    <div class="section active" id="section-controls">
+        <div class="grid-2">
+            <div class="card">
+                <div class="card-head"><h2><i class="bi bi-sliders"></i> Display Controls</h2></div>
+                <div class="control-group">
+                    <label>Brightness <span class="value" id="brightnessValue">80</span>%</label>
+                    <input type="range" id="brightness" min="0" max="100" value="80">
+                </div>
+                <div class="control-group">
+                    <label>Scroll Speed <span class="value" id="speedValue">0.025</span>s</label>
+                    <input type="range" id="scrollSpeed" min="0.005" max="0.1" step="0.001" value="0.025">
+                </div>
+                <button class="btn primary" id="applySettingsBtn"><i class="bi bi-check2"></i> Apply Settings</button>
+            </div>
+
+            <div class="card">
+                <div class="card-head"><h2><i class="bi bi-megaphone-fill"></i> Temporary Message</h2></div>
+                <textarea id="overrideMessage" rows="3" placeholder="Overrides the display until it expires…"></textarea>
+                <div class="control-group">
+                    <label>Duration (seconds)</label>
+                    <input type="number" id="overrideDuration" value="60" min="10" max="3600" class="text-input">
+                </div>
+                <div class="button-row">
+                    <button class="btn warning" id="sendOverrideBtn"><i class="bi bi-send-fill"></i> Send Now</button>
+                    <button class="btn ghost" id="clearOverrideBtn"><i class="bi bi-x-circle"></i> Clear</button>
+                </div>
+            </div>
+
+            <div class="card span-2">
+                <div class="card-head"><h2><i class="bi bi-calendar-event-fill"></i> Calendar</h2></div>
+                <p class="hint">Refreshes automatically every few minutes. Force an immediate refresh below.</p>
+                <button class="btn ghost" id="refreshCalendarBtn"><i class="bi bi-arrow-clockwise"></i> Refresh Now</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- News & Messages: RSS feeds, saved messages -->
+    <div class="section" id="section-content">
+        <div class="grid-2">
+            <div class="card span-2">
+                <div class="card-head">
+                    <h2><i class="bi bi-rss-fill"></i> News Feeds</h2>
+                    <button class="btn ghost small" id="testFeedsBtn"><i class="bi bi-wifi"></i> Test Connections</button>
+                </div>
+                <p class="hint">The dot next to each feed reflects its <em>last actual fetch</em> by the display (automatic, refreshes with the news) — hover it for details. "Test Connections" runs an on-demand check instead of waiting for the next cycle.</p>
+                <div class="control-group">
+                    <label>Per-Feed Timeout <span class="value" id="feedTimeoutValue">5</span>s
+                        <span class="hint-inline">— a slow/dead feed won't hold up the others past this long</span>
+                    </label>
+                    <div class="input-row">
+                        <input type="range" id="feedTimeout" min="2" max="20" step="1" value="5" style="flex:1">
+                        <button class="btn ghost small" id="saveFeedTimeoutBtn"><i class="bi bi-check2"></i> Save</button>
+                    </div>
+                </div>
+                <div class="tabs">
+                    <button class="tab-btn active" data-tab="general">General News</button>
+                    <button class="tab-btn" data-tab="sports">Sports</button>
+                </div>
+                <div class="tab-content active" id="general-tab">
+                    <div class="feed-list" id="general-feeds"></div>
+                    <button class="btn ghost small" data-add-feed="general"><i class="bi bi-plus-lg"></i> Add Feed</button>
+                </div>
+                <div class="tab-content" id="sports-tab">
+                    <div class="feed-list" id="sports-feeds"></div>
+                    <button class="btn ghost small" data-add-feed="sports"><i class="bi bi-plus-lg"></i> Add Feed</button>
+                </div>
+                <button class="btn primary" id="saveFeedsBtn" style="margin-top:1rem"><i class="bi bi-check2"></i> Save Feeds</button>
+            </div>
+
+            <div class="card span-2">
+                <div class="card-head"><h2><i class="bi bi-bookmark-star-fill"></i> Saved Messages</h2></div>
+                <div class="message-list" id="savedMessages"></div>
+                <div class="input-row">
+                    <input type="text" id="newMessage" placeholder="Save a message for later…" class="text-input">
+                    <button class="btn ghost" id="saveMessageBtn"><i class="bi bi-plus-lg"></i></button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Appearance: colors -->
+    <div class="section" id="section-appearance">
+        <div class="card">
+            <div class="card-head"><h2><i class="bi bi-palette-fill"></i> Colors</h2></div>
+            <div class="color-grid" id="colorSettings"></div>
+            <button class="btn primary" id="saveColorsBtn"><i class="bi bi-check2"></i> Save Colors</button>
+        </div>
+    </div>
+
+    <!-- System: stats, restart, shutdown -->
+    <div class="section" id="section-system">
+        <div class="card">
+            <div class="card-head"><h2><i class="bi bi-cpu-fill"></i> System</h2></div>
+            <div class="kv-row"><span class="k">Uptime</span><span class="v" id="uptime">—</span></div>
+            <div class="kv-row"><span class="k">CPU Temperature</span><span class="v" id="cpuTemp">—</span></div>
+            <div class="button-row" style="margin-top:1rem">
+                <button class="btn ghost-danger" id="restartDisplayBtn"><i class="bi bi-arrow-repeat"></i> Restart Display</button>
+                <button class="btn danger" id="shutdownBtn"><i class="bi bi-power"></i> Shutdown Pi</button>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<div id="toast-container"></div>
+
+<script src="/static/js/dashboard.js?v=3"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+# Tested against these exact versions on Raspberry Pi OS (system Python, no
+# venv). Newer versions should generally work, but see deploy/matrix-dashboard.env.example
+# for an important caveat about Flask/Werkzeug versions and password hashing.
+Flask==1.1.2
+Werkzeug==1.0.1
+feedparser==6.0.11
+requests==2.25.1
+google-auth==2.38.0
+google-auth-oauthlib==1.2.1
+google-api-python-client==2.161.0
+
+# Not on PyPI - build from source and install its Python bindings:
+# https://github.com/hzeller/rpi-rgb-led-matrix
+# rgbmatrix

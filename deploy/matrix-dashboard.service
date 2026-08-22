@@ -1,0 +1,14 @@
+[Unit]
+Description=LED Matrix Web Dashboard
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /home/pi/led_matrix_dashboard/app.py
+WorkingDirectory=/home/pi/led_matrix_dashboard
+EnvironmentFile=/etc/matrix-dashboard.env
+Restart=always
+User=pi
+Group=pi
+
+[Install]
+WantedBy=multi-user.target
