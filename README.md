@@ -88,6 +88,31 @@ Built and tested on Raspberry Pi OS. System dependencies:
    dict for the full schema) with your matrix dimensions, RSS feed URLs,
    font paths, and calendar settings.
 
+### Panel layout
+
+The defaults target **four 64x64 P2.5 panels in a single daisy chain**
+(256x64 total). Set the `matrix` section of `matrix_config.json` to match:
+
+```json
+"matrix": {
+  "rows": 64,
+  "cols": 64,
+  "chain_length": 4,
+  "parallel": 1,
+  "hardware_mapping": "regular",
+  "gpio_slowdown": 4,
+  "brightness": 80
+}
+```
+
+64x64 panels are 1:32 scan and need the **E address line**. On an
+Adafruit HAT/Bonnet (`adafruit-hat` / `adafruit-hat-pwm` mapping) you must
+solder the E jumper's center pad to pad 8 or 16, whichever HUB75 pin your
+panel labels E; with direct/`regular` wiring, connect E to GPIO 24. If the display shows
+doubled/garbled halves, the E line isn't connected. If it stays dark or
+flickers, try `"panel_type": "FM6126A"` or remove it, depending on the
+panel's driver chip. A Pi 4 typically needs `gpio_slowdown` 4 or higher.
+
 ### Configuration
 
 The dashboard login is read from environment variables, not hardcoded:

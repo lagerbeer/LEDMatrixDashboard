@@ -65,10 +65,11 @@ if CONFIG is None:
     # Provide minimal defaults
     CONFIG = {
         "matrix": {
-            "rows": 32,
+            # 4x 64x64 P2.5 panels in one daisy chain -> 256x64 display
+            "rows": 64,
             "cols": 64,
-            "chain_length": 3,
-            "parallel": 2,
+            "chain_length": 4,
+            "parallel": 1,
             "gpio_slowdown": 4,
             "brightness": 80,
             "hardware_mapping": "regular",
@@ -130,10 +131,10 @@ def initialize_matrix():
     options = RGBMatrixOptions()
     matrix_config = CONFIG.get('matrix', {})
     
-    options.rows = matrix_config.get('rows', 32)
+    options.rows = matrix_config.get('rows', 64)
     options.cols = matrix_config.get('cols', 64)
-    options.chain_length = matrix_config.get('chain_length', 3)
-    options.parallel = matrix_config.get('parallel', 2)
+    options.chain_length = matrix_config.get('chain_length', 4)
+    options.parallel = matrix_config.get('parallel', 1)
     options.hardware_mapping = matrix_config.get('hardware_mapping', 'regular')
     options.brightness = matrix_config.get('brightness', 80)
     options.gpio_slowdown = matrix_config.get('gpio_slowdown', 4)
@@ -555,7 +556,7 @@ def main():
     try:
         # Ensure CONFIG has required sections
         if 'matrix' not in CONFIG:
-            CONFIG['matrix'] = {"rows": 32, "cols": 64, "chain_length": 3, "parallel": 2, "brightness": 80}
+            CONFIG['matrix'] = {"rows": 64, "cols": 64, "chain_length": 4, "parallel": 1, "brightness": 80}
         if 'scrolling' not in CONFIG:
             CONFIG['scrolling'] = {"speed": 0.025, "data_update_interval": 300}
             
