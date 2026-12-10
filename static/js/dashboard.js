@@ -33,6 +33,9 @@ function switchSection(name) {
     document.querySelectorAll('.section-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.section === name));
     document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
     document.getElementById('section-' + name).classList.add('active');
+    // Other tabs (brightness, feed timeout...) write the same config - pick up
+    // their changes when opening Settings, unless there are unsaved edits.
+    if (name === 'settings' && settingsGroups.length && !Object.keys(settingsChanges()).length) loadSettings();
 }
 
 function setConn(on) {
@@ -439,6 +442,180 @@ function shutdownPi() {
     fetch('/api/shutdown', { method: 'POST' }).then(() => toast('Shutting down…'));
 }
 
+// ---------------- settings ----------------
+let settingsGroups = [];
+let settingsOriginal = {};   // key -> value as loaded from the server
+
+function settingToInputValue(field, value) {
+    if (field.type === 'list') return (value || []).join(', ');
+    return value === null || value === undefined ? '' : String(value);
+}
+
+function loadSettings() {
+    return fetch('/api/settings').then(r => r.json()).then(data => {
+        settingsGroups = data.groups;
+        settingsOriginal = {};
+        settingsGroups.forEach(g => g.fields.forEach(f => {
+            settingsOriginal[f.key] = settingToInputValue(f, f.value);
+        }));
+        document.getElementById('configPath').textContent = data.config_path;
+        document.getElementById('rawConfig').textContent = JSON.stringify(data.config, null, 2);
+        renderSettings();
+    }).catch(() => toast('Could not load settings', 'err'));
+}
+
+function renderSettings() {
+    const container = document.getElementById('settingsGroups');
+    container.innerHTML = '';
+    settingsGroups.forEach(group => {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const head = document.createElement('div');
+        head.className = 'card-head';
+        const h2 = document.createElement('h2');
+        const icon = document.createElement('i');
+        icon.className = 'bi ' + group.icon;
+        h2.appendChild(icon);
+        h2.appendChild(document.createTextNode(' ' + group.title));
+        head.appendChild(h2);
+        card.appendChild(head);
+
+        group.fields.forEach(field => card.appendChild(renderSettingRow(field)));
+        container.appendChild(card);
+    });
+    updateSettingsDirty();
+}
+
+function renderSettingRow(field) {
+    const row = document.createElement('div');
+    row.className = 'setting-row' + (['path', 'list'].includes(field.type) ? ' wide' : '');
+    row.dataset.key = field.key;
+
+    const label = document.createElement('label');
+    label.className = 'setting-label';
+    label.htmlFor = 'set-' + field.key;
+    label.appendChild(document.createTextNode(field.label));
+    if (field.restart) {
+        const tag = document.createElement('span');
+        tag.className = 'restart-tag';
+        tag.innerHTML = '<i class="bi bi-arrow-repeat"></i> restart';
+        tag.title = 'Takes effect after the display restarts';
+        label.appendChild(tag);
+    }
+    row.appendChild(label);
+
+    let input;
+    if (field.type === 'select') {
+        input = document.createElement('select');
+        field.options.forEach(opt => {
+            const o = document.createElement('option');
+            o.value = String(opt);
+            o.textContent = opt === '' ? '(none)' : String(opt);
+            input.appendChild(o);
+        });
+    } else {
+        input = document.createElement('input');
+        input.className = 'text-input';
+        if (field.type === 'int' || field.type === 'float') {
+            input.type = 'number';
+            input.min = field.min;
+            input.max = field.max;
+            input.step = field.type === 'int' ? 1 : (field.step || 'any');
+        } else {
+            input.type = 'text';
+            input.spellcheck = false;
+        }
+    }
+    input.id = 'set-' + field.key;
+    input.value = settingsOriginal[field.key];
+    input.addEventListener('input', updateSettingsDirty);
+    input.addEventListener('change', updateSettingsDirty);
+    row.appendChild(input);
+
+    if (field.help) {
+        const help = document.createElement('div');
+        help.className = 'setting-help';
+        help.textContent = field.help;
+        row.appendChild(help);
+    }
+    const err = document.createElement('div');
+    err.className = 'setting-error';
+    row.appendChild(err);
+    return row;
+}
+
+function settingsChanges() {
+    const changes = {};
+    document.querySelectorAll('#settingsGroups .setting-row').forEach(row => {
+        const key = row.dataset.key;
+        const value = row.querySelector('input, select').value;
+        const dirty = value !== settingsOriginal[key];
+        row.classList.toggle('dirty', dirty);
+        if (dirty) changes[key] = value;
+    });
+    return changes;
+}
+
+function updateSettingsDirty() {
+    const any = Object.keys(settingsChanges()).length > 0;
+    document.getElementById('saveSettingsBtn').disabled = !any;
+    document.getElementById('revertSettingsBtn').disabled = !any;
+}
+
+function clearSettingErrors() {
+    document.querySelectorAll('#settingsGroups .setting-row').forEach(row => {
+        row.classList.remove('invalid');
+        row.querySelector('.setting-error').textContent = '';
+    });
+}
+
+function saveSettings() {
+    const values = settingsChanges();
+    if (!Object.keys(values).length) return;
+    clearSettingErrors();
+    const btn = document.getElementById('saveSettingsBtn');
+    btn.disabled = true;
+    fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }) })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                toast(data.changed.length ? `Saved ${data.changed.length} setting(s)` : 'Nothing changed');
+                document.getElementById('restartBanner').style.display = data.restart_needed ? '' : 'none';
+                loadSettings();
+                loadStatus();
+                loadFeedTimeout();
+                return;
+            }
+            if (data.errors) {
+                Object.entries(data.errors).forEach(([key, msg]) => {
+                    const row = document.querySelector(`#settingsGroups .setting-row[data-key="${CSS.escape(key)}"]`);
+                    if (row) { row.classList.add('invalid'); row.querySelector('.setting-error').textContent = msg; }
+                });
+                toast('Fix the highlighted settings - nothing was saved', 'err');
+            } else {
+                toast(data.error || 'Save failed', 'err');
+            }
+            updateSettingsDirty();
+        })
+        .catch(() => { toast('Save failed', 'err'); updateSettingsDirty(); });
+}
+
+function revertSettings() {
+    clearSettingErrors();
+    renderSettings();
+}
+
+function restartDisplayNow() {
+    fetch('/api/restart-display', { method: 'POST' }).then(r => r.json()).then(data => {
+        if (data.success) {
+            toast('Display restarting…');
+            document.getElementById('restartBanner').style.display = 'none';
+        } else {
+            toast(data.error || 'Restart failed', 'err');
+        }
+    });
+}
+
 // ---------------- init ----------------
 document.addEventListener('DOMContentLoaded', () => {
     loadStatus();
@@ -449,6 +626,7 @@ document.addEventListener('DOMContentLoaded', () => {
     loadSystemStats();
     loadFeedHealth();
     loadFeedTimeout();
+    loadSettings();
 
     setInterval(loadStatus, 2000);
     setInterval(loadTicker, 15000);
@@ -479,9 +657,16 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('restartDisplayBtn').addEventListener('click', restartDisplay);
     document.getElementById('shutdownBtn').addEventListener('click', shutdownPi);
 
+    document.getElementById('saveSettingsBtn').addEventListener('click', saveSettings);
+    document.getElementById('revertSettingsBtn').addEventListener('click', revertSettings);
+    document.getElementById('restartNowBtn').addEventListener('click', restartDisplayNow);
+
     document.querySelectorAll('.section-tab-btn').forEach(btn => {
         btn.addEventListener('click', () => switchSection(btn.dataset.section));
     });
+    // /settings redirects to /#settings - open that tab directly.
+    const hashSection = location.hash.slice(1);
+    if (hashSection && document.getElementById('section-' + hashSection)) switchSection(hashSection);
     document.querySelectorAll('.tab-btn').forEach(btn => {
         btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });

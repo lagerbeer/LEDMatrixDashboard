@@ -10,6 +10,8 @@ import logging
 from display_controller import DisplayController
 from datetime import datetime, timedelta
 import subprocess
+import copy
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 app = Flask(__name__)
 # Old Flask defaults to caching static files (JS/CSS) for 12 hours, which
@@ -172,6 +174,221 @@ def update_config():
     data = request.json
     success = controller.update_config(data)
     return jsonify({'success': success})
+
+
+# --------------------------------------------------------------------- settings
+
+# Every matrix_config.json value the Settings tab can edit. "restart" marks
+# values matrix_display.py only reads at startup - saving those takes effect
+# after the display service restarts. Everything else is picked up live
+# (the display re-reads the config file whenever its mtime changes).
+# RSS feed URLs and colors are deliberately left to their own tabs.
+HARDWARE_MAPPINGS = ['regular', 'adafruit-hat', 'adafruit-hat-pwm', 'regular-pi1',
+                     'classic', 'classic-pi1', 'compute-module']
+
+SETTINGS_SCHEMA = [
+    {'id': 'matrix', 'title': 'Panels', 'icon': 'bi-grid-3x3', 'fields': [
+        {'key': 'matrix.rows', 'label': 'Panel rows (height)', 'type': 'select',
+         'options': [16, 32, 64], 'default': 64, 'restart': True},
+        {'key': 'matrix.cols', 'label': 'Panel columns (width)', 'type': 'select',
+         'options': [32, 64, 128], 'default': 64, 'restart': True},
+        {'key': 'matrix.chain_length', 'label': 'Panels per chain', 'type': 'int',
+         'min': 1, 'max': 8, 'default': 4, 'restart': True,
+         'help': 'Panels daisy-chained off one output.'},
+        {'key': 'matrix.parallel', 'label': 'Parallel chains', 'type': 'int',
+         'min': 1, 'max': 3, 'default': 1, 'restart': True,
+         'help': 'Separate outputs used on the HAT.'},
+        {'key': 'matrix.hardware_mapping', 'label': 'Hardware mapping', 'type': 'select',
+         'options': HARDWARE_MAPPINGS, 'default': 'regular', 'restart': True},
+        {'key': 'matrix.panel_type', 'label': 'Panel driver init', 'type': 'select',
+         'options': ['', 'FM6126A', 'FM6127'], 'default': '', 'restart': True,
+         'help': 'Blank = none. Only needed for panels that stay dark without it.'},
+        {'key': 'matrix.gpio_slowdown', 'label': 'GPIO slowdown', 'type': 'int',
+         'min': 0, 'max': 5, 'default': 4, 'restart': True,
+         'help': 'Raise if the image flickers or shows noise.'},
+        {'key': 'matrix.pwm_bits', 'label': 'PWM bits', 'type': 'int',
+         'min': 1, 'max': 11, 'default': 11, 'restart': True,
+         'help': 'Lower = higher refresh rate, fewer colors.'},
+        {'key': 'matrix.pwm_lsb_nanoseconds', 'label': 'PWM LSB (ns)', 'type': 'int',
+         'min': 50, 'max': 3000, 'default': 130, 'restart': True},
+        {'key': 'matrix.limit_refresh_rate_hz', 'label': 'Refresh rate limit (Hz)', 'type': 'int',
+         'min': 0, 'max': 1000, 'default': 150, 'restart': True, 'help': '0 = unlimited.'},
+        {'key': 'matrix.brightness', 'label': 'Brightness (%)', 'type': 'int',
+         'min': 0, 'max': 100, 'default': 80},
+    ]},
+    {'id': 'scrolling', 'title': 'Scrolling & Refresh', 'icon': 'bi-arrow-left-right', 'fields': [
+        {'key': 'scrolling.speed', 'label': 'Seconds per scroll step', 'type': 'float',
+         'min': 0.005, 'max': 0.1, 'step': 0.001, 'default': 0.025,
+         'help': 'Lower = faster scrolling.'},
+        {'key': 'scrolling.data_update_interval', 'label': 'Data refresh interval (s)', 'type': 'int',
+         'min': 30, 'max': 3600, 'default': 300,
+         'help': 'How often calendar and news are re-fetched. Takes effect after the current wait.'},
+    ]},
+    {'id': 'positions', 'title': 'Text Positions', 'icon': 'bi-text-paragraph', 'fields': [
+        {'key': 'positions.date_y', 'label': 'Date line Y', 'type': 'int', 'min': 0, 'max': 256, 'default': 8,
+         'help': 'Pixel row of the text baseline, from the top.'},
+        {'key': 'positions.calendar_y', 'label': 'Calendar line Y', 'type': 'int', 'min': 0, 'max': 256, 'default': 24},
+        {'key': 'positions.news_y', 'label': 'News line Y', 'type': 'int', 'min': 0, 'max': 256, 'default': 38},
+        {'key': 'positions.sports_y', 'label': 'Sports line Y', 'type': 'int', 'min': 0, 'max': 256, 'default': 52},
+    ]},
+    {'id': 'calendar', 'title': 'Calendar', 'icon': 'bi-calendar-event', 'fields': [
+        {'key': 'calendar.timezone', 'label': 'Timezone', 'type': 'timezone',
+         'default': 'America/New_York', 'restart': True, 'help': 'e.g. America/Los_Angeles'},
+        {'key': 'calendar.max_events', 'label': 'Max events shown', 'type': 'int',
+         'min': 1, 'max': 20, 'default': 3},
+        {'key': 'calendar.credentials_file', 'label': 'OAuth client file', 'type': 'path',
+         'default': '/home/pi/client_secret.json'},
+        {'key': 'calendar.token_file', 'label': 'OAuth token file', 'type': 'path',
+         'default': '/home/pi/token.json'},
+    ]},
+    {'id': 'network', 'title': 'Network', 'icon': 'bi-wifi', 'fields': [
+        {'key': 'network.timeout', 'label': 'Socket timeout (s)', 'type': 'int',
+         'min': 1, 'max': 60, 'default': 10, 'restart': True},
+        {'key': 'network.feed_timeout', 'label': 'Per-feed timeout (s)', 'type': 'int',
+         'min': 2, 'max': 20, 'default': 5},
+        {'key': 'network.retry_attempts', 'label': 'Calendar retry attempts', 'type': 'int',
+         'min': 1, 'max': 10, 'default': 3},
+        {'key': 'network.retry_backoff', 'label': 'Retry backoff (s)', 'type': 'float',
+         'min': 0, 'max': 30, 'step': 0.5, 'default': 1},
+    ]},
+    {'id': 'font', 'title': 'Font', 'icon': 'bi-fonts', 'fields': [
+        {'key': 'font.primary', 'label': 'Primary BDF font', 'type': 'path',
+         'default': '/home/pi/fonts/clR6x12.bdf', 'restart': True},
+        {'key': 'font.fallback', 'label': 'Fallback BDF font', 'type': 'path',
+         'default': '/home/pi/fonts/4x6.bdf', 'restart': True},
+    ]},
+    {'id': 'keywords', 'title': 'Sports Filter', 'icon': 'bi-funnel', 'fields': [
+        {'key': 'rss_feeds.sf_keywords', 'label': 'Sports keywords', 'type': 'list',
+         'default': [], 'help': 'Comma-separated. Only sports headlines containing one of these are shown.'},
+    ]},
+]
+
+SETTINGS_FIELDS = {f['key']: f for g in SETTINGS_SCHEMA for f in g['fields']}
+
+
+def _get_path(cfg, key, default=None):
+    node = cfg
+    for part in key.split('.'):
+        if not isinstance(node, dict) or part not in node:
+            return default
+        node = node[part]
+    return node
+
+
+def _set_path(cfg, key, value):
+    parts = key.split('.')
+    node = cfg
+    for part in parts[:-1]:
+        if not isinstance(node.get(part), dict):
+            node[part] = {}
+        node = node[part]
+    if value is None:
+        node.pop(parts[-1], None)
+    else:
+        node[parts[-1]] = value
+
+
+def _validate_setting(field, raw):
+    """Returns (value, error). A value of None means 'remove this key'."""
+    t = field['type']
+    try:
+        if t in ('int', 'float'):
+            if isinstance(raw, bool):
+                raise ValueError
+            value = int(raw) if t == 'int' else float(raw)
+            if t == 'int' and float(raw) != value:
+                return None, 'must be a whole number'
+            if value < field['min'] or value > field['max']:
+                return None, f"must be between {field['min']} and {field['max']}"
+            return value, None
+        if t == 'select':
+            for opt in field['options']:
+                if str(opt) == str(raw):
+                    return (None if opt == '' else opt), None
+            return None, 'not an allowed option'
+        if t == 'timezone':
+            value = str(raw).strip()
+            try:
+                ZoneInfo(value)
+            except (ZoneInfoNotFoundError, ValueError):
+                return None, 'unknown timezone'
+            return value, None
+        if t == 'path':
+            value = str(raw).strip()
+            if not value.startswith('/'):
+                return None, 'must be an absolute path'
+            return value, None
+        if t == 'list':
+            items = raw if isinstance(raw, list) else str(raw).split(',')
+            return [str(i).strip() for i in items if str(i).strip()], None
+    except (TypeError, ValueError):
+        return None, 'invalid value'
+    return None, 'unsupported field'
+
+
+@app.route('/settings')
+@login_required
+def settings_page():
+    """Deep link straight to the Settings tab."""
+    return redirect(url_for('index') + '#settings')
+
+
+@app.route('/api/settings', methods=['GET'])
+@login_required
+def get_settings():
+    groups = []
+    for g in SETTINGS_SCHEMA:
+        fields = []
+        for f in g['fields']:
+            field = dict(f)
+            value = _get_path(controller.config, f['key'], None)
+            field['value'] = ('' if f['type'] == 'select' and '' in f['options'] else f['default']) \
+                if value is None else value
+            field['restart'] = bool(f.get('restart'))
+            fields.append(field)
+        groups.append({'id': g['id'], 'title': g['title'], 'icon': g['icon'], 'fields': fields})
+    return jsonify({'groups': groups, 'config': controller.config, 'config_path': controller.config_path})
+
+
+@app.route('/api/settings', methods=['POST'])
+@login_required
+def save_settings():
+    """Validate every submitted value first; nothing is written unless all pass."""
+    values = (request.json or {}).get('values', {})
+    if not isinstance(values, dict) or not values:
+        return jsonify({'success': False, 'error': 'No settings submitted'}), 400
+
+    errors, cleaned = {}, {}
+    for key, raw in values.items():
+        field = SETTINGS_FIELDS.get(key)
+        if field is None:
+            errors[key] = 'unknown setting'
+            continue
+        value, err = _validate_setting(field, raw)
+        if err:
+            errors[key] = f"{field['label']}: {err}"
+        else:
+            cleaned[key] = value
+    if errors:
+        return jsonify({'success': False, 'errors': errors}), 400
+
+    new_config = copy.deepcopy(controller.config)
+    changed, restart_needed = [], False
+    for key, value in cleaned.items():
+        if _get_path(new_config, key) != value:
+            _set_path(new_config, key, value)
+            changed.append(key)
+            restart_needed = restart_needed or bool(SETTINGS_FIELDS[key].get('restart'))
+    if not changed:
+        return jsonify({'success': True, 'changed': [], 'restart_needed': False})
+
+    old_config = controller.config
+    controller.config = new_config
+    if not controller.save_config():
+        controller.config = old_config
+        return jsonify({'success': False, 'error': 'Could not write config file'}), 500
+    logger.info(f"Settings updated via dashboard: {', '.join(changed)}")
+    return jsonify({'success': True, 'changed': changed, 'restart_needed': restart_needed})
 
 
 @app.route('/api/override', methods=['POST'])

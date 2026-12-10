@@ -37,12 +37,29 @@ class DisplayController:
             return {}
 
     def save_config(self):
+        """Write atomically (temp file + rename). matrix_display.py polls this
+        file by mtime, and if it ever reads a half-written file it logs it as
+        invalid and skips that mtime - so a non-atomic write could make a
+        saved change silently never reach the display."""
+        tmp_path = self.config_path + '.tmp'
         try:
-            with open(self.config_path, 'w') as f:
+            try:
+                mode = os.stat(self.config_path).st_mode & 0o777
+            except OSError:
+                mode = 0o644
+            with open(tmp_path, 'w') as f:
                 json.dump(self.config, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp_path, mode)
+            os.replace(tmp_path, self.config_path)
             return True
         except Exception as e:
             logging.error(f"Error saving config: {e}")
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
             return False
 
     def update_config(self, updates):
