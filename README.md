@@ -149,3 +149,7 @@ The dashboard listens on port 5000.
   GPIO timing). Keep that in mind if you extend it.
 - Never commit `client_secret.json` or `token.json` - `.gitignore` already
   excludes them, but double-check before pushing if you add new files.
+
+## License
+
+[MIT](LICENSE) © 2026 lagerbeer
