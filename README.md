@@ -4,6 +4,8 @@ A scrolling news/calendar sign for a physical RGB LED matrix panel (driven by
 [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix)), plus a
 web dashboard to control it from anywhere on the network.
 
+![LED Matrix Control web dashboard: live display preview, brightness and scroll speed, temporary message and calendar refresh](docs/dashboard.png)
+
 ## How it works
 
 Two long-running processes:
